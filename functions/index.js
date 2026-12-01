@@ -613,6 +613,18 @@ async function sendBrevoAlert({to, subject, html}) {
   });
   if (!response.ok) throw new Error(`Brevo HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
 }
+// Le suivi V2 conserve les données dans les événements court_followup.
+function courtDeadline(events) {
+  const latest = events.filter(e => e.action === "court_followup")
+    .sort((a,b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))[0];
+  if (!latest) return null;
+  const lines = String(latest.description || "").split("\n");
+  const field = prefix => (lines.find(line => line.startsWith(prefix)) || "").slice(prefix.length).trim();
+  const status = field("Statut : ");
+  const terminal = ["Ordonnance reçue", "Requête rejetée"].includes(status);
+  return { rg: field("RG : "), status, due: terminal ? "" : dateOnly(field("Prochaine relance : ")) };
+}
+
 exports.sendCompanyDeadlineAlerts = onSchedule({
   schedule: "0 8 * * *",
   timeZone: "Europe/Paris",
@@ -634,7 +646,7 @@ exports.sendCompanyDeadlineAlerts = onSchedule({
     for (const docSnap of page.docs) {
       const d = docSnap.data() || {};
       checked++;
-      if (!ALERT_STAGES[d.nextAction] || d.lifecycleStatus === "closed" || d.lifecycleStatus === "closing" || d.status === "paid_closed" || d.status === "paid_pending_closure" || Number(d.principalBalance ?? d.amountTTC ?? 0) <= 0) continue;
+      if (d.lifecycleStatus === "closed" || d.lifecycleStatus === "closing" || d.status === "paid_closed" || d.status === "paid_pending_closure" || Number(d.principalBalance ?? d.amountTTC ?? 0) <= 0) continue;
       const userRef = docSnap.ref.parent.parent;
       if (!userRef || userRef.parent.id !== "users") continue;
       let user = userCache.get(userRef.id);
@@ -645,14 +657,26 @@ exports.sendCompanyDeadlineAlerts = onSchedule({
       }
       const email = String(user.businessProfile?.email || "").trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
-      const due = dueForCase(d, user.businessProfile);
+      let follow;
+      try {
+        const events = await docSnap.ref.collection("events").where("action", "==", "court_followup").get();
+        follow = courtDeadline(events.docs.map(e => e.data()));
+      } catch (err) {
+        failed++;
+        console.error("Lecture du suivi judiciaire impossible", docSnap.ref.path, err);
+        continue;
+      }
+      // Un suivi judiciaire remplace les rappels de préparation de la requête.
+      if (!follow && !ALERT_STAGES[d.nextAction]) continue;
+      const alertStage = follow ? "COURT_FOLLOWUP" : d.nextAction;
+      const due = follow ? follow.due : dueForCase(d, user.businessProfile);
       const timing = due === today ? "jour-j" : due === tomorrow ? "veille" : "";
       if (!timing) continue;
-      const alertId = `deadline_${d.nextAction}_${due}_${timing}`;
+      const alertId = `deadline_${alertStage}_${due}_${timing}`;
       const alertRef = docSnap.ref.collection("emailAlerts").doc(alertId);
       try {
         // Création atomique : empêche deux exécutions concurrentes de renvoyer le même mail.
-        await alertRef.create({ status: "sending", recipient: email, stage: d.nextAction, dueDate: due, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+        await alertRef.create({ status: "sending", recipient: email, stage: alertStage, dueDate: due, createdAt: admin.firestore.FieldValue.serverTimestamp() });
       } catch (err) {
         if (err.code === 6 || err.code === "already-exists") continue;
         console.error("Alerte verrouillage impossible", docSnap.ref.path, err);
@@ -660,9 +684,11 @@ exports.sendCompanyDeadlineAlerts = onSchedule({
         continue;
       }
       const name = String(d.debtorName || d.debiteurName || "Dossier");
-      const stage = ALERT_STAGES[d.nextAction];
+      const stage = follow ? "Relancer le greffe" : ALERT_STAGES[d.nextAction];
+      const court = d.injunctionCourt || {};
+      const courtDetails = follow ? `<p>Numéro RG : ${safeText(follow.rg || "Non renseigné")}<br>Statut : ${safeText(follow.status)}<br>Juridiction : ${safeText(court.name || d.courtName || "Non renseignée")}<br>Adresse : ${safeText([court.address || d.courtAddress, court.zip || d.courtZip, court.city || d.courtCity].filter(Boolean).join(" "))}</p>` : "";
       const subject = `Axe Flow — ${timing === "veille" ? "Demain" : "Aujourd'hui"} : ${stage}`;
-      const html = `<p>Bonjour,</p><p>Rappel Axe Flow : <strong>${safeText(stage)}</strong> ${timing === "veille" ? "demain" : "aujourd'hui"} (${safeText(due)}).</p><p>Dossier : <strong>${safeText(name)}</strong><br>Référence : ${safeText(d.reference || d.ref || docSnap.id)}</p><p>Consultez votre <a href="https://flow.axe-dossier.fr/tableau-de-bord.html">tableau de bord Axe Flow</a> pour préparer l'action.</p><p>Cette notification est réservée à votre entreprise. Aucun e-mail n'a été envoyé au débiteur.</p>`;
+      const html = `<p>Bonjour,</p><p>Rappel Axe Flow : <strong>${safeText(stage)}</strong> ${timing === "veille" ? "demain" : "aujourd'hui"} (${safeText(due.split("-").reverse().join("/"))}).</p><p>Dossier : <strong>${safeText(name)}</strong><br>Référence : ${safeText(d.reference || d.ref || docSnap.id)}</p>${courtDetails}<p>Consultez votre <a href="https://flow.axe-dossier.fr/tableau-de-bord.html">tableau de bord Axe Flow</a> pour préparer l'action.</p><p>Cette notification est réservée à votre entreprise. Aucun e-mail n'a été envoyé au débiteur.</p>`;
       try {
         await sendBrevoAlert({ to: email, subject, html });
         await alertRef.update({ status: "sent", sentAt: admin.firestore.FieldValue.serverTimestamp() });
