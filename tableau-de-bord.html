@@ -994,6 +994,7 @@
   <div class="detail-section"><h3>Historique des règlements</h3><div class="detail-payment-history" id="detailPaymentsHistory"><div class="empty-state">Aucun règlement enregistré.</div></div></div>
 </div></div></div>
 
+<div class="modal-backdrop" id="courtFollowModal" style="z-index:220"><div class="modal action-workflow-modal"><div class="modal-inner"><div class="modal-head"><div><h2>Suivi judiciaire</h2><div id="courtFollowSub" class="panel-sub"></div></div><button type="button" class="close-btn" id="courtFollowClose">×</button></div><form id="courtFollowForm"><div class="form-grid action-form-grid"><div class="field"><label for="courtFollowRG">Numéro RG</label><input id="courtFollowRG" maxlength="80"></div><div class="field"><label for="courtFollowDate">Date de la réponse ou de la relance</label><input type="date" id="courtFollowDate" required></div><div class="field full"><label for="courtFollowStatus">Statut</label><select id="courtFollowStatus"><option>En attente de réponse</option><option>Requête enregistrée</option><option>En cours de décision</option><option>Pièces complémentaires demandées</option><option>Ordonnance reçue</option><option>Requête rejetée</option><option>Autre</option></select></div><div class="field full"><label for="courtFollowNotes">Observations</label><textarea id="courtFollowNotes" rows="4" maxlength="4000"></textarea></div><div class="field full"><label for="courtFollowFile">Réponse du tribunal (PDF ou image)</label><input type="file" id="courtFollowFile" accept="application/pdf,image/jpeg,image/png"></div><div class="field"><label for="courtFollowNext">Prochaine relance</label><input type="date" id="courtFollowNext"></div></div><div class="note-box soft">Chaque enregistrement ajoute un événement distinct à la chronologie. La date de relance est conservée dans le suivi ; elle ne déclenche pas encore d’email automatique.</div><div class="modal-actions"><button class="btn btn-primary" id="courtFollowSave" type="submit">Enregistrer le suivi judiciaire</button></div></form></div></div></div>
 <div class="modal-backdrop" id="signatureModal"><div class="modal small"><div class="modal-inner"><div class="modal-head"><div><h2>Apposer ma signature</h2><div class="panel-sub">Dessinez votre signature ou importez une image. Elle sera apposée sur la requête et le Cerfa générés pour ce dossier.</div></div><button class="close-btn" id="closeSignatureModal" type="button">×</button></div><div class="signature-pad-wrap"><canvas id="signatureCanvas" class="signature-pad" width="900" height="260" aria-label="Zone de signature"></canvas><div class="signature-choice"><button class="btn btn-secondary" id="clearSignatureBtn" type="button">Effacer</button><button class="btn btn-secondary" id="uploadSignatureBtn" type="button">Importer une signature scannée</button><input id="signatureFileInput" type="file" accept="image/png,image/jpeg,image/webp" style="display:none"><button class="btn btn-primary" id="saveSignatureBtn" type="button">Utiliser cette signature</button></div><div class="note-box soft">La signature est utilisée dans votre navigateur pour générer les documents. Elle n'est pas enregistrée dans Firestore.</div></div></div></div></div>
 
 <style>
@@ -1010,7 +1011,7 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, addDoc, getDocs, doc, updateDoc, getDoc, deleteDoc, deleteField, serverTimestamp, Timestamp, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, doc, updateDoc, getDoc, deleteDoc, deleteField, serverTimestamp, Timestamp, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL, getBytes, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
 
 const firebaseConfig={apiKey:"AIzaSyCPbYJ8uVsS6Ikyudp9lCf6iB0i9K_OHX8",authDomain:"axe-flow.firebaseapp.com",projectId:"axe-flow",storageBucket:"axe-flow.firebasestorage.app",messagingSenderId:"295300543556",appId:"1:295300543556:web:3facac2d0c612e3456b811"};
@@ -2636,7 +2637,7 @@ async function downloadCompleteInjunctionZip(){
     const snap=await getDocs(collection(db,"users",currentUser.uid,"requests",currentDossier.id,"files"));
     const complementaryFolder=zip.folder("pieces_complementaires");
     // Le ZIP doit reprendre exactement les pièces visibles dans la zone « Pièces complémentaires ».
-    const complementaryDocs=snap.docs.map(ds=>({id:ds.id,...(ds.data()||{})})).filter(f=>f.type==="injunction_piece");
+    const complementaryDocs=snap.docs.map(ds=>({id:ds.id,...(ds.data()||{})})).filter(f=>f.type==="injunction_piece"&&!isCourtFollowFile(f));
     const missing=[];
     for(const f of complementaryDocs){
       const fileName=clean(f.name||f.filename)||`piece_${f.id}`;
@@ -2688,12 +2689,13 @@ async function renderInjunctionFiles(){
       list.replaceChildren();
       if(!files.length){list.textContent="Aucune pièce déposée pour ce dossier.";continue;}
       for(const f of files){
+        if(list===E.injunctionFilesList&&isCourtFollowFile(f))continue;
         const item=document.createElement("div");item.className="uploaded-file-item";
         const name=document.createElement("span");name.textContent=f.name||f.filename||"Pièce jointe";name.title=name.textContent;item.append(name);
         if(f.size){const size=document.createElement("span");size.className="uploaded-file-meta";size.textContent=`${Math.ceil(Number(f.size)/1024)} Ko`;item.append(size);}
         const actions=document.createElement("div");actions.className="uploaded-file-actions";
         try{const url=new URL(f.url);if(url.protocol==="https:"){const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Voir";actions.append(link);}}catch{}
-        const del=document.createElement("button");del.className="mini-delete-file-btn";del.type="button";del.textContent="Supprimer";del.dataset.deleteFile=f.id;del.dataset.deletePath=f.path||"";actions.append(del);item.append(actions);list.append(item);
+        const del=document.createElement("button");del.className="mini-delete-file-btn";del.type="button";del.textContent="Supprimer";del.dataset.deleteFile=f.id;del.dataset.deletePath=f.path||"";if(!isCourtFollowFile(f))actions.append(del);item.append(actions);list.append(item);
       }
     }
   }catch(err){console.error(err);if(seq===piecesRenderSeq&&currentDossier?.id===did)lists.forEach(el=>el.textContent="Impossible de charger les pièces du dossier.");}
@@ -3386,12 +3388,13 @@ async function loadDetailTimeline(d){
 
     // Affichage uniquement : retrouver les PDF d’opposition déjà présents dans les pièces
     // afin d’ajouter « Voir » dans la chronologie du détail, sans aucune écriture Firebase.
-    const detailOppositionFiles=[];
+    const detailOppositionFiles=[],courtFollowFiles=[];
     try{
       const filesSnap=await getDocs(collection(db,"users",currentUser.uid,"requests",d.id,"files"));
       filesSnap.forEach(s=>{
         const f={id:s.id,...s.data()};
         if(f.type==="injunction_piece"&&String(f.name||f.filename||"").startsWith("OPPOSITION — Notification du tribunal —")) detailOppositionFiles.push(f);
+        if(isCourtFollowFile(f))courtFollowFiles.push(f);
       });
     }catch(err){console.warn("Pièces d’opposition non chargées dans le détail :",err)}
     const oppositionFileForDate=eventDate=>{
@@ -3522,7 +3525,9 @@ async function loadDetailTimeline(d){
       const canView=["relance1","relance2","relance3","med","injunction_prepared","debtor_notice_sent","court_notice_sent","non_opposition_prepared","enforcement_prepared"].includes(eventAction)||!!oppositionFile;
       const displayTitle=eventAction==="injunction_prepared"?"Dossier d’injonction enregistré — prêt à être déposé":(ev.title||ev.label||ev.action||"Action");
       const eventTag=eventAction==="payment_received"?"PAIEMENT":["judicial_partial_payment","judicial_full_payment"].includes(eventAction)?"Paiement judiciaire":"";
-      const side=[eventTag?`<span class="detail-event-tag ${["judicial_partial_payment","judicial_full_payment"].includes(eventAction)?"judicial":""}">${esc(eventTag)}</span>`:"",canView?`<button class="detail-event-view" type="button" data-view-action="${esc(eventAction)}" data-view-date="${esc(eventDate)}">↗ Voir</button>`:""].filter(Boolean).join("");
+      const courtFile=eventAction==="court_followup"?courtFollowFiles.find(f=>f.id===ev.reference):null;
+      const courtLink=courtFile&&/^https:\/\//i.test(courtFile.url||"")?`<a class="detail-event-view" href="${esc(courtFile.url)}" target="_blank" rel="noopener noreferrer">↗ Voir</a>`:"";
+      const side=[courtLink,eventTag?`<span class="detail-event-tag ${["judicial_partial_payment","judicial_full_payment"].includes(eventAction)?"judicial":""}">${esc(eventTag)}</span>`:"",canView?`<button class="detail-event-view" type="button" data-view-action="${esc(eventAction)}" data-view-date="${esc(eventDate)}">↗ Voir</button>`:""].filter(Boolean).join("");
       return`<div class="detail-event"><div class="detail-event-main"><time>${esc(fmtDateFR(eventDate||ev.createdAt)||"—")}</time><strong>${esc(displayTitle)}</strong>${ev.description?`<div class="ov-sub">${esc(ev.description)}</div>`:""}</div>${side?`<div class="detail-event-side">${side}</div>`:""}</div>`;
     }).join("");
     E.detailTimeline.querySelectorAll("[data-view-action]").forEach(btn=>btn.addEventListener("click",()=>{
@@ -3693,6 +3698,35 @@ async function saveOpposition(){
 }
 function closeLawyerRequiredModal(){const modal=$("lawyerRequiredModal");if(modal){modal.classList.remove("open");modal.setAttribute("aria-hidden","true")}}
 
+function isCourtFollowFile(f){return f?.type==="injunction_piece"&&String(f.name||"").startsWith("SUIVI JUDICIAIRE — ")}
+let courtFollowTarget=null,courtFollowBusy=false;
+async function openCourtFollow(d){
+  if(courtFollowBusy||!currentUser)return;
+  const target={uid:currentUser.uid,id:d.id};courtFollowTarget=target;
+  $("courtFollowForm").reset();$("courtFollowDate").value=isoToday();$("courtFollowSub").textContent=(d.ref||"")+" — "+debtorName(d);
+  $("courtFollowSave").disabled=true;$("courtFollowModal").classList.add("open");
+  try{const snap=await getDocs(collection(db,"users",target.uid,"requests",target.id,"events"));
+    const rows=snap.docs.map(x=>x.data()).filter(x=>x.action==="court_followup").sort((a,b)=>(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0));
+    if(courtFollowTarget!==target)return;
+    const last=rows[0];if(last){const lines=String(last.description||"").split("\n");$("courtFollowRG").value=(lines.find(x=>x.startsWith("RG : "))||"").slice(5);const status=(lines.find(x=>x.startsWith("Statut : "))||"").slice(9);if([...$("courtFollowStatus").options].some(o=>o.value===status))$("courtFollowStatus").value=status;$("courtFollowNext").value=(lines.find(x=>x.startsWith("Prochaine relance : "))||"").slice("Prochaine relance : ".length);}
+    $("courtFollowSave").disabled=false;
+  }catch(err){console.error(err);alert("Impossible de charger le suivi judiciaire. Fermez puis réessayez.");}
+}
+$("courtFollowClose").addEventListener("click",()=>{if(!courtFollowBusy){courtFollowTarget=null;$("courtFollowModal").classList.remove("open")}});
+$("courtFollowForm").addEventListener("submit",async e=>{
+  e.preventDefault();const t=courtFollowTarget;if(!t||courtFollowBusy||currentUser?.uid!==t.uid||currentDossier?.id!==t.id)return;
+  const rg=clean($("courtFollowRG").value),date=$("courtFollowDate").value,status=$("courtFollowStatus").value,notes=clean($("courtFollowNotes").value),next=$("courtFollowNext").value,file=$("courtFollowFile").files[0];
+  if(date>isoToday()||(next&&next<date)){alert("Vérifiez les dates du suivi.");return;}
+  if(file&&!['application/pdf','image/jpeg','image/png'].includes(file.type)){alert("Choisissez un PDF, JPEG ou PNG.");return;}
+  courtFollowBusy=true;$("courtFollowSave").disabled=true;let uploaded=null,committed=false;
+  try{const batch=writeBatch(db),base=["users",t.uid,"requests",t.id];let reference="";
+    if(file){const path=`users/${t.uid}/requests/${t.id}/injunction/${Date.now()}_${crypto.randomUUID()}_${file.name.replace(/[^A-Za-z0-9_.-]+/g,"-")}`;const r=storageRef(storage,path);await uploadBytes(r,file,{contentType:file.type});uploaded=r;const url=await getDownloadURL(r),fd=doc(collection(db,...base,"files"));reference=fd.id;batch.set(fd,{name:`SUIVI JUDICIAIRE — ${date} — ${file.name}`,filename:file.name,url,path,type:"injunction_piece",mimeType:file.type,size:file.size,uploadedAt:serverTimestamp(),createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
+    const description=[`RG : ${rg}`,`Statut : ${status}`,`Prochaine relance : ${next}`,notes].filter(Boolean).join("\n");
+    batch.set(doc(collection(db,...base,"events")),{title:"Suivi judiciaire — "+status,description,action:"court_followup",type:"judicial",effectiveDate:date,reference,createdAt:serverTimestamp()});await batch.commit();committed=true;
+    $("courtFollowModal").classList.remove("open");courtFollowTarget=null;showSuccessToast("Suivi judiciaire enregistré");if(currentDossier?.id===t.id){await renderInjunctionFiles();await loadDetailTimeline(currentDossier);}
+  }catch(err){console.error(err);if(uploaded&&!committed)try{await deleteObject(uploaded)}catch(cleanup){console.warn(cleanup)}alert(committed?"Suivi enregistré, actualisez le dossier.":"Enregistrement impossible. Vérifiez les règles Firebase.");}finally{courtFollowBusy=false;$("courtFollowSave").disabled=false;}
+});
+
 function openDossierDetailModal(d){
   if(!d||!E.dossierDetailModal)return;
   currentDossier=d;
@@ -3741,8 +3775,10 @@ function openDossierDetailModal(d){
     const closeButton=fullyClosed?"":`<button class="btn btn-final-close" type="button" data-detail-action="closure">✓ Clôturer le dossier</button>`;
     actionHtml=`<button class="btn judicial-folder-btn" type="button" data-detail-action="injunction"><span class="judicial-folder-title"><span class="action-tag">⚖</span>Dossier judiciaire</span><span class="judicial-folder-delay"><strong>Délai indicatif constaté :</strong><br>comptez souvent 2 à 6 semaines, mais ce délai peut être plus long selon la juridiction et sa charge de travail.</span></button><div class="detail-payment-closing">${closingText}<div class="detail-payment-closing-actions"><button class="btn btn-secondary" type="button" data-detail-action="debtor_closure">⇩ Prévenir le débiteur</button><button class="btn btn-secondary" type="button" data-detail-action="court_closure">⇩ Prévenir la juridiction</button>${closeButton}</div></div><article class="judicial-follow-card"><div><strong>Après l’ordonnance obtenue</strong><small>Faites signifier l’ordonnance au débiteur par un commissaire de justice.</small>${judicialDeadlineHtml(d,"certificate")}</div><div class="judicial-card-actions"><button class="btn" type="button" data-judicial-inline="signification">Enregistrer la DATE de signification au débiteur</button><button class="btn" type="button" data-judicial-inline="opposition">${d?.oppositionReceived?"Opposition enregistrée":"Enregistrer une opposition"}</button><button class="btn" type="button" data-judicial-inline="non_opposition">Demander le certificat</button></div>${d?.oppositionReceived?`<div class="opposition-recorded">Opposition enregistrée${d.oppositionDate?` le ${fmtDateFR(d.oppositionDate)}`:""}.${d.oppositionRequiresLawyer?" Créance supérieure à 10 000 € : avocat requis dans le cas général.":""}</div>`:""}</article><article class="judicial-follow-card"><div><strong>Après le certificat</strong><small>En l’absence d’opposition, l’exécution forcée est possible après le délai légal.</small>${judicialDeadlineHtml(d,"enforcement")}</div><button class="btn" type="button" data-judicial-inline="enforcement">Préparer l’exécution forcée</button></article>`;
   }
+  if(step>=4||judicialRegistered)actionHtml+=`<button class="btn btn-secondary" type="button" id="courtFollowBtn">⚖ Suivi judiciaire</button>`;
   E.detailActions.classList.toggle("judicial-premium-row",judicialPaid||judicialRegistered);
   E.detailActions.innerHTML=actionHtml;
+  $("courtFollowBtn")?.addEventListener("click",()=>openCourtFollow(d));
   if(E.detailJudicialAfter){E.detailJudicialAfter.style.display="none";E.detailJudicialAfter.innerHTML="";}
   E.detailActions.querySelector("#detailRecordPaymentBtn")?.addEventListener("click",()=>{E.dossierDetailModal.classList.remove("open");renderAll();E.recordPaymentBtn?.click()});
   E.detailActions.querySelectorAll("[data-detail-action]").forEach(btn=>btn.addEventListener("click",ev=>{
