@@ -3526,10 +3526,14 @@ async function loadDetailTimeline(d){
       const displayTitle=eventAction==="injunction_prepared"?"Dossier d’injonction enregistré — prêt à être déposé":(ev.title||ev.label||ev.action||"Action");
       const eventTag=eventAction==="payment_received"?"PAIEMENT":["judicial_partial_payment","judicial_full_payment"].includes(eventAction)?"Paiement judiciaire":"";
       const courtFile=eventAction==="court_followup"?courtFollowFiles.find(f=>f.id===ev.reference):null;
-      const courtLink=courtFile&&/^https:\/\//i.test(courtFile.url||"")?`<a class="detail-event-view" href="${esc(courtFile.url)}" target="_blank" rel="noopener noreferrer">↗ Voir</a>`:"";
+      const courtLink=courtFile&&/^https:\/\//i.test(courtFile.url||"")?`<a class="detail-event-view" href="${esc(courtFile.url)}" target="_blank" rel="noopener noreferrer">↗ Voir</a>`:(eventAction==="court_followup"?`<button class="detail-event-view" type="button" data-court-attach="${esc(ev.id)}">+ Ajouter un document</button>`:"");
       const side=[courtLink,eventTag?`<span class="detail-event-tag ${["judicial_partial_payment","judicial_full_payment"].includes(eventAction)?"judicial":""}">${esc(eventTag)}</span>`:"",canView?`<button class="detail-event-view" type="button" data-view-action="${esc(eventAction)}" data-view-date="${esc(eventDate)}">↗ Voir</button>`:""].filter(Boolean).join("");
-      return`<div class="detail-event"><div class="detail-event-main"><time>${esc(fmtDateFR(eventDate||ev.createdAt)||"—")}</time><strong>${esc(displayTitle)}</strong>${ev.description?`<div class="ov-sub">${esc(ev.description)}</div>`:""}</div>${side?`<div class="detail-event-side">${side}</div>`:""}</div>`;
+      return`<div class="detail-event"><div class="detail-event-main"><time>${esc(fmtDateFR(eventDate||ev.createdAt)||"—")}</time><strong>${esc(displayTitle)}</strong>${ev.description?`<div class="ov-sub">${esc(eventAction==="court_followup"?String(ev.description).replace(/(Prochaine relance : )(\d{4}-\d{2}-\d{2})/g,(_,prefix,date)=>prefix+fmtDateFR(date)):ev.description)}</div>`:""}</div>${side?`<div class="detail-event-side">${side}</div>`:""}</div>`;
     }).join("");
+    E.detailTimeline.querySelectorAll("[data-court-attach]").forEach(btn=>btn.addEventListener("click",()=>{
+      const picker=document.createElement("input");picker.type="file";picker.accept="application/pdf,image/jpeg,image/png";
+      picker.addEventListener("change",()=>{if(picker.files[0])attachCourtFollowFile(d,btn.dataset.courtAttach,picker.files[0],btn);},{once:true});picker.click();
+    }));
     E.detailTimeline.querySelectorAll("[data-view-action]").forEach(btn=>btn.addEventListener("click",()=>{
       const action=btn.dataset.viewAction;
       const eventDate=btn.dataset.viewDate||isoToday();
@@ -3700,6 +3704,31 @@ function closeLawyerRequiredModal(){const modal=$("lawyerRequiredModal");if(moda
 
 function isCourtFollowFile(f){return f?.type==="injunction_piece"&&String(f.name||"").startsWith("SUIVI JUDICIAIRE — ")}
 let courtFollowTarget=null,courtFollowBusy=false;
+async function attachCourtFollowFile(d,eventId,file,btn){
+  if(!currentUser||currentDossier?.id!==d.id||btn.disabled)return;
+  if(!['application/pdf','image/jpeg','image/png'].includes(file.type)){alert("Choisissez un PDF, JPEG ou PNG.");return;}
+  const uid=currentUser.uid,base=["users",uid,"requests",d.id],eventRef=doc(db,...base,"events",eventId);
+  btn.disabled=true;let uploaded=null,committed=false;
+  try{
+    const snap=await getDoc(eventRef),ev=snap.data();
+    if(!snap.exists()||ev.action!=="court_followup")throw new Error("Événement introuvable");
+    const date=ev.effectiveDate||isoToday();
+    const path=`users/${uid}/requests/${d.id}/injunction/${Date.now()}_${crypto.randomUUID()}_${file.name.replace(/[^A-Za-z0-9_.-]+/g,"-")}`;
+    const r=storageRef(storage,path);await uploadBytes(r,file,{contentType:file.type});uploaded=r;
+    const url=await getDownloadURL(r),fd=doc(collection(db,...base,"files"));
+    await runTransaction(db,async tx=>{
+      const fresh=await tx.get(eventRef);const data=fresh.data();
+      if(!fresh.exists()||data.action!=="court_followup")throw new Error("Événement introuvable");
+      if(data.reference){const previous=await tx.get(doc(db,...base,"files",data.reference));if(previous.exists()&&previous.data().url)throw new Error("Document déjà associé");}
+      tx.set(fd,{name:`SUIVI JUDICIAIRE — ${date} — ${file.name}`,filename:file.name,url,path,type:"injunction_piece",mimeType:file.type,size:file.size,uploadedAt:serverTimestamp(),createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+      tx.update(eventRef,{reference:fd.id});
+    });committed=true;
+    showSuccessToast("Document ajouté au suivi judiciaire");
+    if(currentUser?.uid===uid&&currentDossier?.id===d.id){await renderInjunctionFiles();await loadDetailTimeline(currentDossier);}
+  }catch(err){console.error(err);if(uploaded&&!committed)try{await deleteObject(uploaded)}catch(cleanup){console.warn(cleanup)}alert(committed?"Document enregistré, actualisez le dossier.":err.message==="Document déjà associé"?"Un document est déjà associé à cet événement. Actualisez le dossier.":"Ajout impossible. Vérifiez les règles Firebase.");}
+  finally{btn.disabled=false;}
+}
+
 async function openCourtFollow(d){
   if(courtFollowBusy||!currentUser)return;
   const target={uid:currentUser.uid,id:d.id};courtFollowTarget=target;
