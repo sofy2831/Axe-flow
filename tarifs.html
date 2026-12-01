@@ -583,7 +583,7 @@
           <div class="price">
             <span class="price-amount">49€</span>
             <span class="price-unit">paiement unique</span>
-          </div>
+          </div><p class="price-note"><strong>16,33 € par dossier inclus</strong></p>
 
           <p class="price-note">Sans abonnement. Sans engagement. Le paiement de 49 € comprend 3 dossiers rattachés à cet achat.</p>
 
@@ -612,9 +612,9 @@
           <div class="price">
             <span class="price-amount">89€</span>
             <span class="price-unit">/ mois</span>
-          </div>
+          </div><p class="price-note"><strong>8,90 € par place active et par mois à pleine capacité</strong></p>
 
-          <p class="price-note">Jusqu’à 10 dossiers actifs simultanément. Un dossier clôturé libère une place.</p>
+          <p class="price-note">Jusqu’à 10 dossiers actifs simultanément. Un dossier clôturé libère une place : vous pouvez ouvrir un nouveau dossier sans supplément, dans la limite des dossiers actifs simultanément.</p>
 
           <ul class="price-list">
             <li><span class="dot">•</span><span><strong>10 dossiers actifs simultanément</strong></span></li>
@@ -637,8 +637,8 @@
             </div>
             <span class="price-badge">30 dossiers actifs</span>
           </div>
-          <div class="price"><span class="price-amount">169€</span><span class="price-unit">/ mois</span></div>
-          <p class="price-note">Jusqu’à 30 dossiers actifs simultanément. Un dossier clôturé libère une place. Au-delà de 30 dossiers actifs, contactez Axe Flow.</p>
+          <div class="price"><span class="price-amount">169€</span><span class="price-unit">/ mois</span></div><p class="price-note"><strong>5,63 € par place active et par mois à pleine capacité</strong></p>
+          <p class="price-note">Jusqu’à 30 dossiers actifs simultanément. Un dossier clôturé libère une place : vous pouvez ouvrir un nouveau dossier sans supplément, dans la limite des dossiers actifs simultanément. Au-delà de 30 dossiers actifs, contactez Axe Flow.</p>
           <ul class="price-list">
             <li><span class="dot">•</span><span><strong>30 dossiers actifs simultanément</strong></span></li>
             <li><span class="dot">•</span><span><strong>Tableau de bord global</strong> des impayés</span></li>
@@ -649,6 +649,18 @@
         </article>
       </section>
 
+      <section class="section" id="simulateur-recouvrement">
+        <div class="section-head"><span class="section-tag">Simulation</span><h2 class="section-title">Comparez votre budget de recouvrement</h2><p class="section-text">49 € pour 3 dossiers en paiement unique ; 89 €/mois pour 10 dossiers actifs simultanément ; 169 €/mois pour 30 dossiers actifs simultanément. Un dossier clôturé libère une place dans les abonnements. Sans commission sur les sommes récupérées pour les offres de suivi autonome. Frais judiciaires externes et transmission assistée optionnelle en supplément. TVA non applicable, article 293 B du CGI.</p></div>
+        <div class="compare-card" style="display:grid;gap:12px">
+          <label for="afgeo-amount">Montant effectivement récupéré (€)</label><input id="afgeo-amount" type="number" min="0" step="0.01" value="10000" style="padding:10px;width:100%;max-width:320px">
+          <label for="afgeo-rate">Commission externe hypothétique (%)</label><input id="afgeo-rate" type="number" min="0" max="100" step="0.1" value="10" style="padding:10px;width:100%;max-width:320px">
+          <label for="afgeo-offer">Offre Axe Flow</label><select id="afgeo-offer" style="padding:10px;width:100%;max-width:320px"><option value="49">Ponctuel — 49 € / 3 dossiers</option><option value="89" selected>Pro — 89 €/mois</option><option value="169">Pro 30 — 169 €/mois</option></select>
+          <label for="afgeo-duration" id="afgeo-duration-label">Durée d’utilisation (mois)</label><input id="afgeo-duration" type="number" min="1" max="120" step="1" value="3" style="padding:10px;width:100%;max-width:320px">
+          <div aria-live="polite"><p>Commission externe simulée : <strong id="afgeo-external"></strong></p><p>Coût Axe Flow : <strong id="afgeo-cost"></strong></p><p id="afgeo-result" style="font-size:1.3rem;font-weight:700"></p></div>
+          <small>Simulation indicative, sans garantie de récupération. Hors frais judiciaires, options, fiscalité et temps de travail interne. Les prestations comparées ne sont pas identiques. Pour l’offre ponctuelle, la simulation porte sur un seul achat de trois dossiers.</small>
+        </div>
+      </section>
+      <script>(()=>{const el=id=>document.getElementById('afgeo-'+id);const fmt=new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'});const num=(id,min,max)=>Math.min(max,Math.max(min,Number(el(id).value)||0));function update(){const offer=Number(el('offer').value);const single=offer===49;el('duration').disabled=single;el('duration').hidden=single;el('duration-label').hidden=single;const external=num('amount',0,1e12)*num('rate',0,100)/100;const cost=offer*(single?1:Math.round(num('duration',1,120)));el('external').textContent=fmt.format(external);el('cost').textContent=fmt.format(cost);const diff=external-cost;el('result').textContent=(diff>=0?'Économie théorique : ':'Surcoût théorique : ')+fmt.format(Math.abs(diff));}['amount','rate','offer','duration'].forEach(id=>el(id).addEventListener('input',update));update();})();</script>
       <section class="section">
         <div class="section-head">
           <span class="section-tag">Transmission</span>
@@ -695,7 +707,7 @@
           <h2 class="section-title">Questions fréquentes</h2>
         </div>
 
-        <div class="faq-grid">
+        <div class="faq-grid"><article class="faq-item"><h3>Les 10 dossiers Pro sont-ils un quota mensuel ?</h3><p>Non. Il s’agit de 10 dossiers actifs simultanément. Une clôture libère une place réutilisable sans supplément pendant l’abonnement.</p></article><article class="faq-item"><h3>Axe Flow prélève-t-il une commission ?</h3><p>Non pour le suivi autonome. Les frais judiciaires externes et la transmission assistée optionnelle restent distincts.</p></article>
           <article class="faq-item">
             <h3>Axe Flow remplace-t-il un logiciel de facturation ?</h3>
             <p>
@@ -713,7 +725,7 @@
           <article class="faq-item">
             <h3>À quoi correspond l’offre Pro ?</h3>
             <p>
-              Elle est pensée pour les structures qui suivent plusieurs impayés chaque mois et veulent un tableau de bord unique. L’offre Pro permet jusqu’à 10 dossiers actifs simultanément à 89 €/mois et l’offre Pro 30 jusqu’à 30 dossiers actifs simultanément à 169 €/mois. Un dossier clôturé libère une place.
+              Elle est pensée pour les structures qui suivent plusieurs impayés chaque mois et veulent un tableau de bord unique. L’offre Pro permet jusqu’à 10 dossiers actifs simultanément à 89 €/mois et l’offre Pro 30 jusqu’à 30 dossiers actifs simultanément à 169 €/mois. Un dossier clôturé libère une place : vous pouvez ouvrir un nouveau dossier sans supplément, dans la limite des dossiers actifs simultanément.
             </p>
           </article>
 
@@ -744,7 +756,7 @@
       </section>
 
       <div class="footer-note">
-        Axe Flow - tarification simple pour suivi ponctuel ou récurrent des impayés.
+        Axe Flow - tarification simple pour suivi ponctuel ou récurrent des impayés. Un logiciel créé par <a href="https://axephir.axe-dossier.fr/">AXEPHIR</a>.
       </div>
     </div>
   </main>
